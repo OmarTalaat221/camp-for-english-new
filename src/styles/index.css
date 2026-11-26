@@ -1,0 +1,176 @@
+/*
+ * Layer order matters: antd's styles sit between Tailwind's reset (base) and
+ * Tailwind's utilities. The reset can't flatten antd components, and a utility
+ * class on an antd component still wins.
+ */
+@layer theme, base, antd, components, utilities;
+@import "tailwindcss";
+
+/* Design tokens. The two brand colours are the redesign brief's Global Tokens
+ * (section 07): petrol teal #0E4D49 for headings, orange #EB5E28 for the main
+ * buttons and the active tab. Everything else is built around those two. */
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", ui-sans-serif,
+    system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --color-teal-50: #eef6f5;
+  --color-teal-100: #d5e9e7;
+  --color-teal-200: #abd3cf;
+  --color-teal-300: #78b5af;
+  --color-teal-400: #44928b;
+  --color-teal-500: #23736c;
+  --color-teal-600: #13625c;
+  --color-teal-700: #105953;
+  --color-teal-800: #0f524e;
+  --color-teal-900: #0E4D49;
+  --color-teal-950: #07302e;
+
+  --color-brand-50: #fef4ee;
+  --color-brand-100: #fde4d5;
+  --color-brand-200: #fac6aa;
+  --color-brand-300: #f6a074;
+  --color-brand-400: #f17a45;
+  --color-brand-500: #EB5E28;
+  --color-brand-600: #d24a14;
+  --color-brand-700: #ae3913;
+  --color-brand-800: #8b2f16;
+  --color-brand-900: #712915;
+
+  --color-surface: #f8f9fa;
+  --color-line: #eaecef;
+  --color-ink: #1d2433;
+  --color-muted: #667085;
+
+  /* Quick-action pastels, one per teacher task (brief section 07). */
+  --color-act-attendance: #1f7a45;
+  --color-act-attendance-bg: #e7f6ed;
+  --color-act-instructions: #b5461a;
+  --color-act-instructions-bg: #fdeee6;
+  --color-act-students: #2456b8;
+  --color-act-students-bg: #e8effc;
+  --color-act-chat: #6b3fc4;
+  --color-act-chat-bg: #f1ebfc;
+
+  --radius-card: 14px;
+}
+
+@layer base {
+  /* antd's <App> adds a wrapper div between #root and the screens, so the
+     screens size themselves with min-h-dvh rather than relying on 100% here. */
+  html,
+  body,
+  #root,
+  #root > .ant-app {
+    min-height: 100%;
+  }
+
+  body {
+    background: var(--color-surface);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    font-feature-settings: "tnum" 1;
+  }
+}
+
+@layer components {
+  .card {
+    background: #fff;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+  }
+
+  /* Thin, quiet scrollbars for the sidebar and long panels. */
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: #d0d5dd transparent;
+  }
+}
+
+/* Rich text: what the editor writes and how it reads back. Tailwind's reset
+   strips list bullets and heading sizes, so they are put back here. */
+.camp-rich,
+.camp-rte-content {
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--color-ink);
+  overflow-wrap: anywhere;
+}
+.camp-rich p,
+.camp-rte-content p {
+  margin: 0 0 0.6em;
+}
+.camp-rich h3,
+.camp-rte-content h3 {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--color-teal-900);
+  margin: 0.8em 0 0.4em;
+}
+.camp-rich ul,
+.camp-rte-content ul {
+  list-style: disc;
+  padding-left: 1.4em;
+  margin: 0 0 0.6em;
+}
+.camp-rich ol,
+.camp-rte-content ol {
+  list-style: decimal;
+  padding-left: 1.4em;
+  margin: 0 0 0.6em;
+}
+.camp-rich blockquote,
+.camp-rte-content blockquote {
+  border-left: 3px solid var(--color-brand-300);
+  padding-left: 0.8em;
+  color: var(--color-muted);
+  margin: 0 0 0.6em;
+}
+.camp-rich a,
+.camp-rte-content a {
+  color: var(--color-brand-600);
+  text-decoration: underline;
+}
+.camp-rte-content p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  color: #98a2b3;
+  float: left;
+  height: 0;
+  pointer-events: none;
+}
+
+/* antd tables: comfortable 56-64px rows and a calm header (brief section 07). */
+.camp-table .ant-table-thead > tr > th {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--color-muted);
+}
+
+.camp-table .ant-table-tbody > tr > td {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+
+.camp-table .row-finished > td {
+  background: #fff8f6;
+}
+
+.camp-table .row-absent > td {
+  background: #fff4ec !important;
+}
+
+/* Groups workspace: five columns plus the quick actions must fit a 1366px
+   laptop without a horizontal scroll (brief 05.2), so cells pad less. */
+.camp-table-tight .ant-table-thead > tr > th,
+.camp-table-tight .ant-table-tbody > tr > td {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+/* ...and rows stay inside the brief's 56-64px (section 07). */
+.camp-table-tight .ant-table-tbody > tr > td {
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
