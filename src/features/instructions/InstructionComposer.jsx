@@ -7,6 +7,7 @@ import {
   Music,
   Pause,
   Play,
+  RotateCcw,
   Square,
   Trash2,
   Type,
@@ -14,7 +15,7 @@ import {
   Video,
 } from "lucide-react";
 import RichTextEditor from "@/components/RichTextEditor";
-import { MEDIA, SEP, fileNameOf, splitUrls, uploadMedia } from "@/lib/media";
+import { MEDIA, SEP, fileNameOf, formatBytes, formatEta, newUploadId, splitUrls, uploadMedia } from "@/lib/media";
 import { clock, useRecorder } from "@/lib/useRecorder";
 import { errorText } from "@/lib/http";
 import { cn } from "@/lib/cn";
@@ -28,30 +29,63 @@ const EMPTY = { text: "", image: [], video: [], voice: [], file_attachment: [] }
 let uid = 0;
 const nextId = () => `f${Date.now()}_${uid++}`;
 
-// One file being uploaded or already uploaded: { id, name, url?, progress, error?, abort? }
-function FileList({ files, onRemove, kind }) {
+// What the line under an uploading file says: how much, how fast, how long.
+function uploadStatus(f) {
+  const i = f.info || {};
+  if (i.retrying) return "Connection dropped. Trying again…";
+  const total = i.total || f.size;
+  if (!i.loaded) return total ? `Starting… (${formatBytes(total)})` : "Starting…";
+  return [
+    `${formatBytes(i.loaded)} of ${formatBytes(total)}`,
+    i.rate > 0 && `${formatBytes(i.rate)}/s`,
+    i.eta > 0 && formatEta(i.eta),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+// One file being uploaded or already uploaded:
+// { id, name, size, url?, progress, info?, error?, file?, uploadId }
+function FileList({ files, onRemove, onRetry, kind }) {
   if (!files.length) return null;
   return (
     <ul className="mt-3 flex flex-col gap-2">
       {files.map((f) => (
-        <li key={f.id} className="flex items-center gap-3 rounded-xl border border-line bg-white px-3 py-2">
+        <li key={f.id} className="flex items-center gap-3 rounded-xl border border-line bg-white px-3 py-2.5">
           {kind === "image" && f.url ? (
             <img src={f.url} alt="" className="size-10 rounded-md object-cover" />
           ) : (
-            <span className="grid size-10 place-items-center rounded-md bg-surface text-muted">
+            <span className="grid size-10 shrink-0 place-items-center rounded-md bg-surface text-muted">
               {kind === "video" ? <Video size={17} /> : kind === "voice" ? <Music size={17} /> : <FileText size={17} />}
             </span>
           )}
           <div className="min-w-0 flex-1">
             <p className="truncate text-[13px] font-medium text-ink">{f.name}</p>
             {f.error ? (
-              <p className="truncate text-xs text-red-600">{f.error}</p>
+              <p className="text-xs text-red-600">{f.error}</p>
             ) : f.url ? (
-              <p className="text-xs text-emerald-700">Uploaded</p>
+              <p className="text-xs text-emerald-700">Uploaded{f.size ? ` · ${formatBytes(f.size)}` : ""}</p>
             ) : (
-              <Progress percent={f.progress} size="small" showInfo={false} strokeColor="#EB5E28" />
+              <>
+                <Progress
+                  percent={f.progress}
+                  size="small"
+                  strokeColor="#EB5E28"
+                  status="active"
+                  format={(p) => `${p}%`}
+                  className="!mb-0"
+                />
+                <p className={cn("text-[11px] tabular-nums", f.info?.retrying ? "text-amber-600" : "text-muted")}>
+                  {uploadStatus(f)}
+                </p>
+              </>
             )}
           </div>
+          {f.error && f.file && (
+            <Button size="small" icon={<RotateCcw size={13} />} onClick={() => onRetry(f)}>
+              Retry
+            </Button>
+          )}
           <Button type="text" size="small" danger icon={<Trash2 size={15} />} onClick={() => onRemove(f)} aria-label="Remove" />
         </li>
       ))}
@@ -114,7 +148,7 @@ function VoiceRecorder({ recorder }) {
 }
 
 export default function InstructionComposer({ open, groupId, groupName, instruction, onClose }) {
-  const { message } = App.useApp();
+  const { message, modal } = App.useApp();
   const save = useSaveInstruction(groupId);
   const recorder = useRecorder();
   const [title, setTitle] = useState("");
@@ -155,25 +189,42 @@ export default function InstructionComposer({ open, groupId, groupName, instruct
     setContent((c) => ({ ...c, [t]: c[t].map((f) => (f.id === id ? { ...f, ...patch } : f)) }));
 
   // Each file uploads on its own, with its own progress and its own cancel.
+  // A failed file keeps its upload id, so Retry carries on from the last
+  // piece the server stored instead of starting over.
+  const startUpload = async (t, entry) => {
+    const ctrl = new AbortController();
+    aborts.current.set(entry.id, ctrl);
+    try {
+      const url = await uploadMedia(MEDIA_KIND[t], entry.file, {
+        signal: ctrl.signal,
+        uploadId: entry.uploadId,
+        onProgress: (p, info) => patchFile(t, entry.id, { progress: p, info }),
+      });
+      patchFile(t, entry.id, { url, progress: 100, info: undefined, file: undefined });
+    } catch (err) {
+      if (!ctrl.signal.aborted) patchFile(t, entry.id, { error: errorText(err) || "Upload failed", info: undefined });
+    } finally {
+      aborts.current.delete(entry.id);
+    }
+  };
+
   const addFiles = (t, files) => {
     const list = MULTIPLE[t] ? files : files.slice(0, 1);
-    const entries = list.map((file) => ({ id: nextId(), name: file.name, progress: 0, file }));
+    const entries = list.map((file) => ({
+      id: nextId(),
+      name: file.name,
+      size: file.size,
+      progress: 0,
+      file,
+      uploadId: newUploadId(),
+    }));
     setContent((c) => ({ ...c, [t]: MULTIPLE[t] ? [...c[t], ...entries] : entries }));
-    entries.forEach(async (entry) => {
-      const ctrl = new AbortController();
-      aborts.current.set(entry.id, ctrl);
-      try {
-        const url = await uploadMedia(MEDIA_KIND[t], entry.file, {
-          signal: ctrl.signal,
-          onProgress: (p) => patchFile(t, entry.id, { progress: p }),
-        });
-        patchFile(t, entry.id, { url, progress: 100, file: undefined });
-      } catch (err) {
-        if (!ctrl.signal.aborted) patchFile(t, entry.id, { error: errorText(err) || "Upload failed" });
-      } finally {
-        aborts.current.delete(entry.id);
-      }
-    });
+    entries.forEach((entry) => startUpload(t, entry));
+  };
+
+  const retryFile = (t, f) => {
+    patchFile(t, f.id, { error: undefined, info: undefined });
+    startUpload(t, f);
   };
 
   const removeFile = (t, f) => {
@@ -181,13 +232,44 @@ export default function InstructionComposer({ open, groupId, groupName, instruct
     setContent((c) => ({ ...c, [t]: c[t].filter((x) => x.id !== f.id) }));
   };
 
-  const uploading = Object.values(content).some((v) => Array.isArray(v) && v.some((f) => !f.url && !f.error));
+  const pending = Object.values(content).flatMap((v) => (Array.isArray(v) ? v.filter((f) => !f.url && !f.error) : []));
+  const uploading = pending.length > 0;
+  // Overall progress across every file still going up, by bytes.
+  const overall = (() => {
+    const total = pending.reduce((s, f) => s + (f.size || 0), 0);
+    if (!total) return 0;
+    const done = pending.reduce((s, f) => s + ((f.size || 0) * (f.progress || 0)) / 100, 0);
+    return Math.floor((done / total) * 100);
+  })();
 
-  const close = () => {
+  // Leaving the page mid-upload loses the upload, so the browser asks first.
+  useEffect(() => {
+    if (!open || !uploading) return;
+    const warn = (e) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [open, uploading]);
+
+  const forceClose = () => {
     aborts.current.forEach((c) => c.abort());
     aborts.current.clear();
     recorder.cancel();
     onClose();
+  };
+
+  const close = () => {
+    if (!uploading) return forceClose();
+    modal.confirm({
+      title: "Stop the upload?",
+      content: "Files are still uploading. If you close now, they stop and the instruction isn't sent.",
+      okText: "Stop and close",
+      okButtonProps: { danger: true },
+      cancelText: "Keep uploading",
+      onOk: forceClose,
+    });
   };
 
   const submit = async () => {
@@ -250,7 +332,7 @@ export default function InstructionComposer({ open, groupId, groupName, instruct
           <div className="flex gap-2">
             <Button onClick={close}>Cancel</Button>
             <Button type="primary" loading={saving} disabled={uploading} onClick={submit}>
-              {instruction ? "Save changes" : "Send to the group"}
+              {uploading ? `Uploading… ${overall}%` : instruction ? "Save changes" : "Send to the group"}
             </Button>
           </div>
         </div>
@@ -344,7 +426,12 @@ export default function InstructionComposer({ open, groupId, groupName, instruct
                   </p>
                 </div>
               </Upload.Dragger>
-              <FileList kind={kind} files={content[type]} onRemove={(f) => removeFile(type, f)} />
+              <FileList
+                kind={kind}
+                files={content[type]}
+                onRemove={(f) => removeFile(type, f)}
+                onRetry={(f) => retryFile(type, f)}
+              />
             </>
           )
         )}

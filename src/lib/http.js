@@ -45,12 +45,17 @@ export async function get(path, params, { signal, fallbackError } = {}) {
 }
 
 // For a multipart upload (files, voice notes). Kept separate because it is
-// the one case where the body is not JSON.
-export async function upload(path, formData, { signal, onProgress } = {}) {
+// the one case where the body is not JSON. onProgress gets the percent and
+// the raw byte counts: onProgress(percent, { loaded, total }).
+// No overall timeout: how long a file takes depends on its size. The CDN in
+// front of the server ends any request after ~60s, which is why big files go
+// up in pieces (lib/media.js).
+export async function upload(path, formData, { signal, onProgress, timeout = 0 } = {}) {
   const res = await client.post(path, formData, {
     signal,
+    timeout,
     onUploadProgress: onProgress
-      ? (e) => onProgress(e.total ? Math.round((e.loaded / e.total) * 100) : 0)
+      ? (e) => onProgress(e.total ? Math.round((e.loaded / e.total) * 100) : 0, { loaded: e.loaded, total: e.total })
       : undefined,
   });
   return check(res.data, "Upload failed.");
@@ -67,7 +72,7 @@ export const errorText = (err) => {
   // Some endpoints (voice upload) answer errors with a 4xx/5xx and a message.
   const serverMessage = err.response?.data?.message;
   if (typeof serverMessage === "string" && serverMessage.trim()) return serverMessage;
-  if (err.code === "ECONNABORTED") return "The server took too long to answer.";
+  if (err.code === "ECONNABORTED" || err.code === "ETIMEDOUT") return "The server took too long to answer.";
   if (err.message === "Network Error") return "Can't reach the server. Check the connection.";
   return err.message || "Something went wrong.";
 };

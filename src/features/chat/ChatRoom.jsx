@@ -22,7 +22,7 @@ import { Link } from "react-router-dom";
 import { StudentAvatar } from "@/components/StudentAvatar";
 import { useAuth } from "@/features/auth/AuthContext";
 import { errorText } from "@/lib/http";
-import { MEDIA, fileNameOf, uploadMedia } from "@/lib/media";
+import { MEDIA, fileNameOf, formatBytes, formatEta, uploadMedia } from "@/lib/media";
 import { clock, useRecorder } from "@/lib/useRecorder";
 import { cn } from "@/lib/cn";
 import { db } from "./firebase";
@@ -214,11 +214,11 @@ function Composer({ onSendText, onSendMedia, disabled }) {
 
   const sendFile = async (file, kind, type) => {
     const ctrl = new AbortController();
-    setUpload({ name: file.name, progress: 0, abort: () => ctrl.abort() });
+    setUpload({ name: file.name, size: file.size, progress: 0, abort: () => ctrl.abort() });
     try {
       const url = await uploadMedia(kind, file, {
         signal: ctrl.signal,
-        onProgress: (p) => setUpload((u) => u && { ...u, progress: p }),
+        onProgress: (p, info) => setUpload((u) => u && { ...u, progress: p, info }),
       });
       await onSendMedia({ type, mediaUrl: url, fileName: file.name });
     } catch (e) {
@@ -274,7 +274,18 @@ function Composer({ onSendText, onSendMedia, disabled }) {
           <Paperclip size={15} className="text-muted" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-medium">{upload.name}</p>
-            <Progress percent={upload.progress} size="small" showInfo={false} strokeColor="#EB5E28" />
+            <Progress percent={upload.progress} size="small" status="active" strokeColor="#EB5E28" className="!mb-0" />
+            <p className={cn("text-[11px] tabular-nums", upload.info?.retrying ? "text-amber-600" : "text-muted")}>
+              {upload.info?.retrying
+                ? "Connection dropped. Trying again…"
+                : [
+                    `${formatBytes(upload.info?.loaded || 0)} of ${formatBytes(upload.size)}`,
+                    upload.info?.rate > 0 && `${formatBytes(upload.info.rate)}/s`,
+                    upload.info?.eta > 0 && formatEta(upload.info.eta),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+            </p>
           </div>
           <Button size="small" type="text" onClick={upload.abort}>
             Cancel
