@@ -383,7 +383,10 @@ export default function GroupsPage() {
           rowClassName={(g) => (Number(g.finished) === 1 ? "row-finished" : "")}
           scroll={{ x: 960 }}
           locale={{ emptyText: filtersActive ? "No groups match these filters" : "No groups yet" }}
-          onChange={(_, __, sorter) => {
+          onChange={(_, __, sorter, { action }) => {
+            // antd calls this for page changes too, right after
+            // pagination.onChange; answering those here reset the page to 1.
+            if (action !== "sort") return;
             const order = sorter?.order || "";
             update({ sortField: order ? "start_time" : "", sortOrder: order });
           }}
