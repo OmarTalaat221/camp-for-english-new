@@ -39,29 +39,57 @@ const mapRoom = (d) => {
   };
 };
 
+// What the inbox last showed, per admin, kept for the whole visit to the
+// dashboard. Coming back to Messages shows the list straight away (and the
+// live listeners bring it up to date) instead of a spinner while every room
+// and every student name is fetched again.
+const memory = new Map();
+const remembered = (adminId) => {
+  const key = String(adminId || "");
+  if (!memory.has(key)) memory.set(key, { scope: null, rooms: null, students: {}, fetched: new Set() });
+  return memory.get(key);
+};
+const sameScope = (a, b) =>
+  !!a && !!b && a.kind === b.kind && a.adminId === b.adminId && a.studentIds.join() === b.studentIds.join();
+
 export function useChatInbox({ adminId, withDetails = true }) {
-  const [rooms, setRooms] = useState([]);
-  const [students, setStudents] = useState({});
-  const [scope, setScope] = useState(null);
-  const [loading, setLoading] = useState(true);
+  const kept = remembered(adminId);
+  const [rooms, setRooms] = useState(() => kept.rooms || []);
+  const [students, setStudents] = useState(() => kept.students);
+  const [scope, setScope] = useState(() => kept.scope);
+  const [loading, setLoading] = useState(() => !kept.rooms);
   const [error, setError] = useState(null);
   const [detailsLoading, setDetailsLoading] = useState(0);
-  const fetched = useRef(new Set());
+  const fetched = useRef(kept.fetched);
   const [refreshToken, setRefreshToken] = useState(0);
+
+  useEffect(() => {
+    kept.students = students;
+  }, [kept, students]);
 
   useEffect(() => {
     if (!adminId) return undefined;
     let cancelled = false;
-    setLoading(true);
+    if (!kept.rooms) setLoading(true);
     setError(null);
-    resolveInbox(adminId)
+    // The top-bar bell and the Messages page ask at the same moment: one request.
+    if (!kept.scopeRequest) {
+      kept.scopeRequest = resolveInbox(adminId).finally(() => {
+        kept.scopeRequest = null;
+      });
+    }
+    kept.scopeRequest
       .then((res) => {
         if (cancelled) return;
-        setScope({
+        const next = {
           kind: res.scope,
           adminId: String(adminId),
           studentIds: (res.student_ids || []).map(String),
-        });
+        };
+        // Unchanged scope: keep the same object so the listeners stay put.
+        if (sameScope(kept.scope, next)) return setScope(kept.scope);
+        kept.scope = next;
+        setScope(next);
       })
       .catch((e) => {
         if (cancelled) return;
@@ -71,7 +99,7 @@ export function useChatInbox({ adminId, withDetails = true }) {
     return () => {
       cancelled = true;
     };
-  }, [adminId]);
+  }, [adminId, kept]);
 
   useEffect(() => {
     if (!scope) return undefined;
@@ -87,7 +115,8 @@ export function useChatInbox({ adminId, withDetails = true }) {
     const publish = () => {
       const merged = new Map();
       buckets.flat().forEach((r) => merged.set(r.roomId, r));
-      setRooms([...merged.values()]);
+      kept.rooms = [...merged.values()];
+      setRooms(kept.rooms);
       setLoading(false);
     };
     const offs = queries.map((q, i) =>
@@ -105,7 +134,7 @@ export function useChatInbox({ adminId, withDetails = true }) {
       )
     );
     return () => offs.forEach((off) => off());
-  }, [scope]);
+  }, [scope, kept]);
 
   // Names, phones and groups for the students in view.
   useEffect(() => {
@@ -146,8 +175,9 @@ export function useChatInbox({ adminId, withDetails = true }) {
 
   const refresh = useCallback(() => {
     fetched.current = new Set();
+    kept.fetched = fetched.current;
     setRefreshToken((t) => t + 1);
-  }, []);
+  }, [kept]);
 
   return { chats, unreadCount, scope: scope?.kind || null, loading, detailsLoading: detailsLoading > 0, error, refresh };
 }

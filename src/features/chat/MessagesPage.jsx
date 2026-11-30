@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Badge, Button, Empty, Input, Segmented, Spin, Tooltip } from "antd";
@@ -15,6 +15,9 @@ import { groupOfChat, useChatInbox } from "./useChatInbox";
 import ChatRoom from "./ChatRoom";
 
 dayjs.extend(relativeTime);
+
+// Where the conversation list was scrolled, kept between visits.
+const listScroll = { top: 0 };
 
 const when = (d) => {
   if (!d) return "";
@@ -63,6 +66,15 @@ export default function MessagesPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [debouncedSearch]);
   const [filter, setFilter] = useState("all");
+
+  // The list stays where it was scrolled: across chats, after going back on
+  // a phone (where the list is hidden while a chat is open), and when coming
+  // back to Messages from another page.
+  const listRef = useRef(null);
+  useLayoutEffect(() => {
+    const el = listRef.current;
+    if (el && !loading && listScroll.top) el.scrollTop = listScroll.top;
+  }, [loading, studentId]);
 
   // From a group's student row: /chats?student_id=… opens that chat.
   const directStudent = q.get("student_id");
@@ -168,7 +180,14 @@ export default function MessagesPage() {
           />
         </div>
 
-        <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
+        <div
+          ref={listRef}
+          onScroll={(e) => {
+            // A hidden list (phone, chat open) reports 0; that isn't a scroll.
+            if (e.currentTarget.offsetParent) listScroll.top = e.currentTarget.scrollTop;
+          }}
+          className="scroll-thin min-h-0 flex-1 overflow-y-auto"
+        >
           {loading ? (
             <div className="grid h-40 place-items-center">
               <Spin />
